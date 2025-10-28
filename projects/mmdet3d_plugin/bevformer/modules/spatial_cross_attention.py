@@ -141,13 +141,15 @@ class SpatialCrossAttention(BaseModule):
         max_len = max([len(each) for each in indexes])
 
         # each camera only interacts with its corresponding BEV queries. This step can  greatly save GPU memory.
+        # 中文注释：按相机重新分组查询，仅保留当前视角可见的BEV位置，
+        # 能显著减少无效计算和显存开销。
         queries_rebatch = query.new_zeros(
             [bs, self.num_cams, max_len, self.embed_dims])
         reference_points_rebatch = reference_points_cam.new_zeros(
             [bs, self.num_cams, max_len, D, 2])
-        
+
         for j in range(bs):
-            for i, reference_points_per_img in enumerate(reference_points_cam):   
+            for i, reference_points_per_img in enumerate(reference_points_cam):
                 index_query_per_img = indexes[i]
                 queries_rebatch[j, i, :len(index_query_per_img)] = query[j, index_query_per_img]
                 reference_points_rebatch[j, i, :len(index_query_per_img)] = reference_points_per_img[j, index_query_per_img]
@@ -159,6 +161,8 @@ class SpatialCrossAttention(BaseModule):
         value = value.permute(2, 0, 1, 3).reshape(
             bs * self.num_cams, l, self.embed_dims)
 
+        # 中文注释：调用三维可变形注意力，在每个相机视角中根据参考点的投影动态采样特征，
+        # 实现图像特征到BEV查询的高效对齐。
         queries = self.deformable_attention(query=queries_rebatch.view(bs*self.num_cams, max_len, self.embed_dims), key=key, value=value,
                                             reference_points=reference_points_rebatch.view(bs*self.num_cams, max_len, D, 2), spatial_shapes=spatial_shapes,
                                             level_start_index=level_start_index).view(bs, self.num_cams, max_len, self.embed_dims)
@@ -169,6 +173,7 @@ class SpatialCrossAttention(BaseModule):
         count = bev_mask.sum(-1) > 0
         count = count.permute(1, 2, 0).sum(-1)
         count = torch.clamp(count, min=1.0)
+        # 中文注释：对累加后的特征进行可见相机数量的平均，避免少量视角主导融合结果。
         slots = slots / count[..., None]
         slots = self.output_proj(slots)
 
@@ -236,6 +241,7 @@ class MSDeformableAttention3D(BaseModule):
                 'MultiScaleDeformAttention to make '
                 'the dimension of each attention head a power of 2 '
                 'which is more efficient in our CUDA implementation.')
+            # 中文注释：每个头的维度最好为2的幂，以充分利用CUDA实现的向量化优势。
 
         self.im2col_step = im2col_step
         self.embed_dims = embed_dims
@@ -337,6 +343,7 @@ class MSDeformableAttention3D(BaseModule):
         value = value.view(bs, num_value, self.num_heads, -1)
         sampling_offsets = self.sampling_offsets(query).view(
             bs, num_query, self.num_heads, self.num_levels, self.num_points, 2)
+        # 中文注释：预测每个注意力头在多尺度特征图上的采样偏移，实现对目标位置的自适应聚焦。
         attention_weights = self.attention_weights(query).view(
             bs, num_query, self.num_heads, self.num_levels * self.num_points)
 
@@ -361,6 +368,8 @@ class MSDeformableAttention3D(BaseModule):
             reference_points = reference_points[:, :, None, None, None, :, :]
             sampling_offsets = sampling_offsets / \
                 offset_normalizer[None, None, None, :, None, :]
+            # 中文注释：根据特征图的宽高对偏移量做归一化，
+            # 保证不同尺度之间的采样范围具有一致的物理意义。
             bs, num_query, num_heads, num_levels, num_all_points, xy = sampling_offsets.shape
             sampling_offsets = sampling_offsets.view(
                 bs, num_query, num_heads, num_levels, num_all_points // num_Z_anchors, num_Z_anchors, xy)
@@ -391,6 +400,7 @@ class MSDeformableAttention3D(BaseModule):
                 value, spatial_shapes, level_start_index, sampling_locations,
                 attention_weights, self.im2col_step)
         else:
+            # 中文注释：无CUDA优化时调用PyTorch实现，虽效率较低但逻辑完全一致。
             output = multi_scale_deformable_attn_pytorch(
                 value, spatial_shapes, sampling_locations, attention_weights)
         if not self.batch_first:
